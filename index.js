@@ -1,61 +1,61 @@
-const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, Browsers } = require('@whiskeysockets/baileys');
+const { default: makeWASocket, useMultiFileAuthState, fetchLatestBaileysVersion, Browsers } = require('@whiskeysockets/baileys');
 const pino = require('pino');
+const http = require('http');
 
 const PHONE_NUMBER = '8801600531742';
 
+// Render এর জন্য HTTP Server - এইটা না থাকলে Fail মারে
+http.createServer((req, res) => {
+  res.writeHead(200, { 'Content-Type': 'text/plain' });
+  res.end('Alamin Bot is Running!');
+}).listen(process.env.PORT || 3000, () => {
+  console.log('Server running');
+});
+
 async function startBot() {
-    const { state, saveCreds } = await useMultiFileAuthState('auth_info');
-    const { version } = await fetchLatestBaileysVersion();
+  const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys');
+  const { version } = await fetchLatestBaileysVersion();
 
-    const sock = makeWASocket({
-        version,
-        logger: pino({ level: 'silent' }),
-        printQRInTerminal: false,
-        auth: state,
-        browser: Browsers.macOS('Chrome'),
-    });
+  const sock = makeWASocket({
+    version,
+    logger: pino({ level: 'silent' }),
+    printQRInTerminal: false,
+    auth: state,
+    browser: Browsers.macOS('Chrome')
+  });
 
-    sock.ev.on('creds.update', saveCreds);
+  if (!sock.authState.creds.registered) {
+    setTimeout(async () => {
+      try {
+        let code = await sock.requestPairingCode(PHONE_NUMBER);
+        console.log('PAIRING CODE: ' + code);
+      } catch (e) {
+        console.log('Pairing Error:', e.message);
+      }
+    }, 3000);
+  }
 
-    if (!sock.authState.creds.registered) {
-        setTimeout(async () => {
-            try {
-                const code = await sock.requestPairingCode(PHONE_NUMBER);
-                console.log('====================================');
-                console.log('PAIRING CODE: ' + code);
-                console.log('WhatsApp > Linked Devices > Link with phone number');
-                console.log('Number: +8801600531742');
-                console.log('====================================');
-            } catch (e) {
-                console.log('Pairing failed, retrying...', e.message);
-            }
-        }, 3000);
+  sock.ev.on('creds.update', saveCreds);
+
+  sock.ev.on('connection.update', (update) => {
+    const { connection, lastDisconnect } = update;
+    if (connection === 'close') {
+      console.log('Disconnected, restarting...');
+      setTimeout(startBot, 3000);
+    } else if (connection === 'open') {
+      console.log('Bot Connected Successfully!');
     }
+  });
 
-    sock.ev.on('connection.update', (update) => {
-        const { connection, lastDisconnect } = update;
-        if (connection === 'close') {
-            const shouldReconnect = lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
-            console.log('Connection closed, reconnecting:', shouldReconnect);
-            if (shouldReconnect) startBot();
-        } else if (connection === 'open') {
-            console.log('BOT CONNECTED SUCCESSFULLY!');
-        }
-    });
-
-    sock.ev.on('messages.upsert', async ({ messages }) => {
-        const msg = messages[0];
-        if (!msg.message || msg.key.fromMe) return;
-        const text = msg.message.conversation || msg.message.extendedTextMessage?.text || '';
-        const from = msg.key.remoteJid;
-
-        if (text.trim().toLowerCase() === '.ping') {
-            await sock.sendMessage(from, { text: 'Pong! Bot is online ✅' });
-        }
-        if (text.trim().toLowerCase() === '.hi') {
-            await sock.sendMessage(from, { text: 'Hi! Ami Alamin Bot 🤖' });
-        }
-    });
+  sock.ev.on('messages.upsert', async ({ messages }) => {
+    const msg = messages[0];
+    if (!msg.message || msg.key.fromMe) return;
+    const from = msg.key.remoteJid;
+    const text = msg.message.conversation || msg.message.extendedTextMessage?.text || '';
+    if (text.toLowerCase() === '.ping') {
+      await sock.sendMessage(from, { text: 'Pong! Bot is Alive ✅' });
+    }
+  });
 }
 
 startBot();
